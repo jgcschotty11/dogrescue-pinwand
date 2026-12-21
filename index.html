@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DogRescue e.V. – Hunde & Betreuungs-Pinwand</title>
+  <style>
+    :root { --bg:#f6f7f5; --card:#fff; --ink:#1d2420; --muted:#5c6861; --accent:#2f6f4e; --line:#dfe4df; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); }
+    header { background:var(--accent); color:#fff; padding:1.25rem 1rem; }
+    header h1 { margin:0 0 .25rem; font-size:1.35rem; }
+    header p { margin:0; opacity:.92; font-size:.95rem; }
+    main { max-width:980px; margin:0 auto; padding:1rem; }
+    .tabs, .filters { display:flex; flex-wrap:wrap; gap:.5rem; margin-bottom:1rem; }
+    button, input, select { font:inherit; padding:.55rem .75rem; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+    button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:.9rem; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+    .thumb { width:100%; height:170px; object-fit:cover; background:#e7ece8; display:flex; align-items:center; justify-content:center; font-weight:700; color:var(--accent); font-size:1.5rem; }
+    .body { padding:.9rem; display:flex; flex-direction:column; gap:.45rem; flex:1; }
+    .meta { font-size:.85rem; color:var(--muted); }
+    .actions { margin-top:auto; padding-top:.5rem; display:flex; gap:.5rem; flex-wrap:wrap; }
+    .btn { display:inline-block; text-decoration:none; background:var(--accent); color:#fff; padding:.45rem .75rem; border-radius:8px; font-size:.9rem; }
+    .note { font-size:.82rem; color:var(--muted); margin-top:1.5rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>DogRescue e.V. – Pinwand & Hunde</h1>
+    <p>Überregionale Betreuungs-Pinwand & aktuelle Übersicht</p>
+  </header>
+  <main>
+    <div class="tabs">
+      <button id="tab-pinwand" class="active" type="button">Pinwand</button>
+      <button id="tab-hunde" type="button">Hunde</button>
+      <button id="tab-termine" type="button">Termine</button>
+    </div>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Suche (Ort, PLZ, Hund…)" />
+      <select id="filter-extra"></select>
+    </div>
+    <div id="list" class="grid"></div>
+    <p class="note">Hinweis: CSV-URLs in <code>CONFIG</code> eintragen, um Live-Daten aus <code>DogRescue_Datenbank</code> zu laden. Kontaktaufnahme erfolgt direkt zwischen den Beteiligten.</p>
+  </main>
+  <script>
+    const CONFIG = {
+      pinwandCsvUrl: "",
+      hundeCsvUrl: "",
+      termineCsvUrl: ""
+    };
+    const FALLBACK = {
+      pinwand: [
+        { Typ:"Suche", PLZ:"31319", Ort:"Sehnde / Bolzum", Zeitraum:"12.01.–18.01. (Krankenhaus)", Hund:"Mischling, 18 kg, verträglich", Text:"Suche liebevolle Betreuung für 1 Woche. Futter & Leinen bringe ich mit.", KontaktTyp:"whatsapp", KontaktWert:"491701234567" },
+        { Typ:"Biete", PLZ:"30159", Ort:"Hannover", Zeitraum:"Tageweise / Wochenende", Hund:"Bis mittelgroß", Text:"Homeoffice vorhanden, gehe täglich lange spazieren. Gerne erst Kennenlerngassi.", KontaktTyp:"email", KontaktWert:"beispiel@dogrescue.de" }
+      ],
+      hunde: [
+        { Name:"Snoopy", Status:"Gesucht", Alter:"3 Jahre", Groesse:"Mittel (48 cm)", Beschreibung:"Freundlicher Rüde, liebt Spaziergänge und verträgt sich gut mit anderen Hunden.", BildURL:"" },
+        { Name:"Cosma", Status:"Pflegestelle", Alter:"2 Jahre", Groesse:"Klein–Mittel", Beschreibung:"Lebt auf Pflegestelle im Raum Sehnde, stubenrein und schon prima leinenführig.", BildURL:"" }
+      ],
+      termine: [
+        { Datum:"Jeden Mittwoch, Samstag & Sonntag", Titel:"Hundefreilauf Haimar", Ort:"Vereinshaus / Freilauf Haimar, Sehnde", Info:"Resozialisierung & Kennenlernen unserer Pflegehunde." }
+      ]
+    };
+
+    let activeTab = "pinwand";
+    const state = { pinwand: FALLBACK.pinwand, hunde: FALLBACK.hunde, termine: FALLBACK.termine };
+
+    function parseCsv(text) {
+      const rows = [];
+      let row = [], cur = "", inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i], next = text[i + 1];
+        if (ch === '"' && inQuotes && next === '"') { cur += '"'; i++; }
+        else if (ch === '"') { inQuotes = !inQuotes; }
+        else if (ch === ',' && !inQuotes) { row.push(cur.trim()); cur = ""; }
+        else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+          if (ch === '\r' && next === '\n') i++;
+          row.push(cur.trim()); cur = "";
+          if (row.some(Boolean)) rows.push(row);
+          row = [];
+        } else { cur += ch; }
+      }
+      if (cur.length || row.length) { row.push(cur.trim()); if (row.some(Boolean)) rows.push(row); }
+      if (!rows.length) return [];
+      const headers = rows[0];
+      return rows.slice(1).map(r => Object.fromEntries(headers.map((h, idx) => [h, r[idx] || ""])));
+    }
+
+    async function loadCsvs() {
+      const map = [["pinwand", CONFIG.pinwandCsvUrl], ["hunde", CONFIG.hundeCsvUrl], ["termine", CONFIG.termineCsvUrl]];
+      for (const [key, url] of map) {
+        if (!url) continue;
+        try {
+          const res = await fetch(url);
+          if (res.ok) state[key] = parseCsv(await res.text());
+        } catch (_) {}
+      }
+      render();
+    }
+
+    function contactLink(type, val) {
+      const v = (val || "").trim();
+      if (!v) return "";
+      if (type === "whatsapp") return `<a class="btn" href="https://wa.me/${v.replace(/\D/g,'')}" target="_blank" rel="noopener">WhatsApp</a>`;
+      if (type === "email") return `<a class="btn" href="mailto:${encodeURIComponent(v)}">E-Mail</a>`;
+      if (type === "phone") return `<a class="btn" href="tel:${v.replace(/[^+\d]/g,'')}">Anrufen</a>`;
+      return "";
+    }
+
+    function renderFilterOptions() {
+      const sel = document.getElementById("filter-extra");
+      if (activeTab === "pinwand") {
+        sel.style.display = "";
+        sel.innerHTML = `<option value="">Alle Typen</option><option value="Suche">Suche</option><option value="Biete">Biete</option>`;
+      } else if (activeTab === "hunde") {
+        sel.style.display = "";
+        sel.innerHTML = `<option value="">Alle Status</option><option value="Gesucht">Gesucht</option><option value="Pflegestelle">Pflegestelle</option><option value="Vermittelt">Vermittelt</option>`;
+      } else {
+        sel.style.display = "none";
+        sel.value = "";
+      }
+    }
+
+    function render() {
+      const q = document.getElementById("q").value.trim().toLowerCase();
+      const extra = document.getElementById("filter-extra").value;
+      const list = document.getElementById("list");
+
+      if (activeTab === "pinwand") {
+        const items = state.pinwand.filter(r =>
+          (!extra || r.Typ === extra) &&
+          (!q || [r.PLZ, r.Ort, r.Hund, r.Text, r.Zeitraum].join(" ").toLowerCase().includes(q))
+        );
+        list.innerHTML = items.map(r => `
+          <article class="card"><div class="body">
+            <div class="meta"><strong>${r.Typ}</strong> · ${r.PLZ} ${r.Ort}</div>
+            <div><strong>${r.Hund}</strong></div>
+            <div class="meta">${r.Zeitraum}</div>
+            <p style="margin:0">${r.Text}</p>
+            <div class="actions">${contactLink(r.KontaktTyp, r.KontaktWert)}</div>
+          </div></article>
+        `).join("") || "<p>Keine passenden Einträge.</p>";
+      } else if (activeTab === "hunde") {
+        const items = state.hunde.filter(r =>
+          (!extra || r.Status === extra) &&
+          (!q || [r.Name, r.Status, r.Groesse, r.Beschreibung].join(" ").toLowerCase().includes(q))
+        );
+        list.innerHTML = items.map(r => {
+          const initials = (r.Name || "DR").slice(0, 2).toUpperCase();
+          const img = r.BildURL
+            ? `<img class="thumb" src="${r.BildURL}" alt="${r.Name}" onerror="this.outerHTML='<div class=thumb>${initials}</div>'" />`
+            : `<div class="thumb">${initials}</div>`;
+          return `<article class="card">${img}<div class="body">
+            <div><strong>${r.Name}</strong> · <span class="meta">${r.Status}</span></div>
+            <div class="meta">${r.Alter} · ${r.Groesse}</div>
+            <p style="margin:0">${r.Beschreibung}</p>
+          </div></article>`;
+        }).join("") || "<p>Keine passenden Hunde.</p>";
+      } else {
+        const items = state.termine.filter(r => !q || [r.Datum, r.Titel, r.Ort, r.Info].join(" ").toLowerCase().includes(q));
+        list.innerHTML = items.map(r => `
+          <article class="card"><div class="body">
+            <div class="meta">${r.Datum}</div>
+            <div><strong>${r.Titel}</strong></div>
+            <div class="meta">${r.Ort}</div>
+            <p style="margin:0">${r.Info}</p>
+          </div></article>
+        `).join("") || "<p>Keine Termine gefunden.</p>";
+      }
+    }
+
+    for (const key of ["pinwand", "hunde", "termine"]) {
+      document.getElementById(`tab-${key}`).addEventListener("click", () => {
+        activeTab = key;
+        document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("active"));
+        document.getElementById(`tab-${key}`).classList.add("active");
+        renderFilterOptions();
+        render();
+      });
+    }
+    document.getElementById("q").addEventListener("input", render);
+    document.getElementById("filter-extra").addEventListener("change", render);
+
+    renderFilterOptions();
+    render();
+    loadCsvs();
+  </script>
+</body>
+</html>
