@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+ <!DOCTYPE html>
 <html lang="de">
 <head>
   <meta charset="UTF-8" />
@@ -17,12 +17,12 @@
     button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
     .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:.9rem; }
     .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
-    .thumb { width:100%; height:170px; object-fit:cover; background:#e7ece8; display:flex; align-items:center; justify-content:center; font-weight:700; color:var(--accent); font-size:1.5rem; }
+    .thumb { width:100%; height:180px; object-fit:cover; background:#e7ece8; display:flex; align-items:center; justify-content:center; font-weight:700; color:var(--accent); font-size:1.5rem; }
     .body { padding:.9rem; display:flex; flex-direction:column; gap:.45rem; flex:1; }
     .meta { font-size:.85rem; color:var(--muted); }
     .actions { margin-top:auto; padding-top:.5rem; display:flex; gap:.5rem; flex-wrap:wrap; }
     .btn { display:inline-block; text-decoration:none; background:var(--accent); color:#fff; padding:.45rem .75rem; border-radius:8px; font-size:.9rem; }
-    .note { font-size:.82rem; color:var(--muted); margin-top:1.5rem; }
+    .status-bar { font-size:.82rem; color:var(--muted); margin-top:1.25rem; }
   </style>
 </head>
 <body>
@@ -41,14 +41,17 @@
       <select id="filter-extra"></select>
     </div>
     <div id="list" class="grid"></div>
-    <p class="note">Hinweis: CSV-URLs in <code>CONFIG</code> eintragen, um Live-Daten aus <code>DogRescue_Datenbank</code> zu laden. Kontaktaufnahme erfolgt direkt zwischen den Beteiligten.</p>
+    <p id="status-bar" class="status-bar">Lade Daten…</p>
   </main>
   <script>
+    const SHEET_ID = "1ysY248_RiBdSG4-ZvnwQSVmkaOHfPkoZk45OwN0Hk_w";
     const CONFIG = {
-      pinwandCsvUrl: "",
-      hundeCsvUrl: "",
-      termineCsvUrl: ""
+      imageBasePath: "images/dogs/",
+      pinwandCsvUrl: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Pinwand`,
+      hundeCsvUrl: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Hunde`,
+      termineCsvUrl: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Termine`
     };
+
     const FALLBACK = {
       pinwand: [
         { Typ:"Suche", PLZ:"31319", Ort:"Sehnde / Bolzum", Zeitraum:"12.01.–18.01. (Krankenhaus)", Hund:"Mischling, 18 kg, verträglich", Text:"Suche liebevolle Betreuung für 1 Woche. Futter & Leinen bringe ich mit.", KontaktTyp:"whatsapp", KontaktWert:"491701234567" },
@@ -65,6 +68,15 @@
 
     let activeTab = "pinwand";
     const state = { pinwand: FALLBACK.pinwand, hunde: FALLBACK.hunde, termine: FALLBACK.termine };
+    const loaded = { pinwand: false, hunde: false, termine: false };
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
 
     function parseCsv(text) {
       const rows = [];
@@ -83,28 +95,59 @@
       }
       if (cur.length || row.length) { row.push(cur.trim()); if (row.some(Boolean)) rows.push(row); }
       if (!rows.length) return [];
-      const headers = rows[0];
+      const headers = rows[0].map(h => h.replace(/^\uFEFF/, "").trim());
       return rows.slice(1).map(r => Object.fromEntries(headers.map((h, idx) => [h, r[idx] || ""])));
     }
 
+    function resolveDogImage(rawUrl) {
+      const val = (rawUrl || "").trim();
+      if (!val) return "";
+      if (/^https?:\/\//i.test(val) || val.startsWith("./") || val.startsWith("/")) return val;
+      if (val.startsWith("images/")) return val;
+      return CONFIG.imageBasePath + val.replace(/^\/+/, "");
+    }
+
     async function loadCsvs() {
-      const map = [["pinwand", CONFIG.pinwandCsvUrl], ["hunde", CONFIG.hundeCsvUrl], ["termine", CONFIG.termineCsvUrl]];
-      for (const [key, url] of map) {
+      const entries = [
+        ["pinwand", CONFIG.pinwandCsvUrl],
+        ["hunde", CONFIG.hundeCsvUrl],
+        ["termine", CONFIG.termineCsvUrl]
+      ];
+      for (const [key, url] of entries) {
         if (!url) continue;
         try {
-          const res = await fetch(url);
-          if (res.ok) state[key] = parseCsv(await res.text());
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) continue;
+          const rows = parseCsv(await res.text());
+          if (rows.length) {
+            state[key] = rows;
+            loaded[key] = true;
+          }
         } catch (_) {}
       }
+      updateStatusBar();
       render();
+    }
+
+    function updateStatusBar() {
+      const liveCount = Object.values(loaded).filter(Boolean).length;
+      const el = document.getElementById("status-bar");
+      if (liveCount === 3) {
+        el.textContent = "Live-Daten aus DogRescue_Datenbank aktiv (Pinwand, Hunde, Termine).";
+      } else if (liveCount > 0) {
+        el.textContent = `Teilweise Live-Daten aktiv (${liveCount}/3 Tabs geladen, Rest nutzt Fallback).`;
+      } else {
+        el.textContent = "Fallback-Testdaten aktiv. Für Live-CSV ggf. Google Sheets unter Datei → Freigeben → Im Web veröffentlichen prüfen.";
+      }
     }
 
     function contactLink(type, val) {
       const v = (val || "").trim();
       if (!v) return "";
-      if (type === "whatsapp") return `<a class="btn" href="https://wa.me/${v.replace(/\D/g,'')}" target="_blank" rel="noopener">WhatsApp</a>`;
-      if (type === "email") return `<a class="btn" href="mailto:${encodeURIComponent(v)}">E-Mail</a>`;
-      if (type === "phone") return `<a class="btn" href="tel:${v.replace(/[^+\d]/g,'')}">Anrufen</a>`;
+      const t = (type || "").toLowerCase();
+      if (t === "whatsapp") return `<a class="btn" href="https://wa.me/${v.replace(/\D/g,'')}" target="_blank" rel="noopener">WhatsApp</a>`;
+      if (t === "email" || t === "e-mail") return `<a class="btn" href="mailto:${encodeURIComponent(v)}">E-Mail</a>`;
+      if (t === "phone" || t === "tel") return `<a class="btn" href="tel:${v.replace(/[^+\d]/g,'')}">Anrufen</a>`;
       return "";
     }
 
@@ -134,10 +177,10 @@
         );
         list.innerHTML = items.map(r => `
           <article class="card"><div class="body">
-            <div class="meta"><strong>${r.Typ}</strong> · ${r.PLZ} ${r.Ort}</div>
-            <div><strong>${r.Hund}</strong></div>
-            <div class="meta">${r.Zeitraum}</div>
-            <p style="margin:0">${r.Text}</p>
+            <div class="meta"><strong>${escapeHtml(r.Typ)}</strong> · ${escapeHtml(r.PLZ)} ${escapeHtml(r.Ort)}</div>
+            <div><strong>${escapeHtml(r.Hund)}</strong></div>
+            <div class="meta">${escapeHtml(r.Zeitraum)}</div>
+            <p style="margin:0">${escapeHtml(r.Text)}</p>
             <div class="actions">${contactLink(r.KontaktTyp, r.KontaktWert)}</div>
           </div></article>
         `).join("") || "<p>Keine passenden Einträge.</p>";
@@ -147,24 +190,26 @@
           (!q || [r.Name, r.Status, r.Groesse, r.Beschreibung].join(" ").toLowerCase().includes(q))
         );
         list.innerHTML = items.map(r => {
-          const initials = (r.Name || "DR").slice(0, 2).toUpperCase();
-          const img = r.BildURL
-            ? `<img class="thumb" src="${r.BildURL}" alt="${r.Name}" onerror="this.outerHTML='<div class=thumb>${initials}</div>'" />`
+          const name = escapeHtml(r.Name);
+          const initials = escapeHtml((r.Name || "DR").slice(0, 2).toUpperCase());
+          const imgSrc = resolveDogImage(r.BildURL);
+          const img = imgSrc
+            ? `<img class="thumb" src="${escapeHtml(imgSrc)}" alt="${name}" loading="lazy" onerror="this.outerHTML='<div class=thumb>${initials}</div>'" />`
             : `<div class="thumb">${initials}</div>`;
           return `<article class="card">${img}<div class="body">
-            <div><strong>${r.Name}</strong> · <span class="meta">${r.Status}</span></div>
-            <div class="meta">${r.Alter} · ${r.Groesse}</div>
-            <p style="margin:0">${r.Beschreibung}</p>
+            <div><strong>${name}</strong> · <span class="meta">${escapeHtml(r.Status)}</span></div>
+            <div class="meta">${escapeHtml(r.Alter)} · ${escapeHtml(r.Groesse)}</div>
+            <p style="margin:0">${escapeHtml(r.Beschreibung)}</p>
           </div></article>`;
         }).join("") || "<p>Keine passenden Hunde.</p>";
       } else {
         const items = state.termine.filter(r => !q || [r.Datum, r.Titel, r.Ort, r.Info].join(" ").toLowerCase().includes(q));
         list.innerHTML = items.map(r => `
           <article class="card"><div class="body">
-            <div class="meta">${r.Datum}</div>
-            <div><strong>${r.Titel}</strong></div>
-            <div class="meta">${r.Ort}</div>
-            <p style="margin:0">${r.Info}</p>
+            <div class="meta">${escapeHtml(r.Datum)}</div>
+            <div><strong>${escapeHtml(r.Titel)}</strong></div>
+            <div class="meta">${escapeHtml(r.Ort)}</div>
+            <p style="margin:0">${escapeHtml(r.Info)}</p>
           </div></article>
         `).join("") || "<p>Keine Termine gefunden.</p>";
       }
